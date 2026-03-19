@@ -23,7 +23,7 @@ import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Optional, Union
 
 import pandas as pd
 import duckdb
@@ -57,6 +57,7 @@ def _ensure_schema(conn: sqlite3.Connection) -> None:
         CREATE TABLE IF NOT EXISTS excel_uploads (
             id          INTEGER PRIMARY KEY AUTOINCREMENT,
             filename    TEXT    NOT NULL,
+            category    TEXT    NOT NULL DEFAULT 'Excel',
             sheet_name  TEXT    NOT NULL,
             header_row  INTEGER NOT NULL,
             headers     TEXT    NOT NULL,   -- JSON
@@ -68,6 +69,14 @@ def _ensure_schema(conn: sqlite3.Connection) -> None:
         CREATE INDEX IF NOT EXISTS idx_filename ON excel_uploads (filename);
         CREATE INDEX IF NOT EXISTS idx_uploaded_at ON excel_uploads (uploaded_at);
     """)
+    # Check if category column exists before adding to avoid OperationalError
+    cols = [col[1] for col in conn.execute("PRAGMA table_info(excel_uploads)").fetchall()]
+    if "category" not in cols:
+        conn.execute("ALTER TABLE excel_uploads ADD COLUMN category TEXT NOT NULL DEFAULT 'Excel'")
+        conn.commit()
+    
+    # Safe to create index now that the column definitely exists
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_category ON excel_uploads (category);")
 
 
 # ── serialisation ──────────────────────────────────────────────────────────────
@@ -91,6 +100,7 @@ def _row_to_dict(row: sqlite3.Row, include_rows: bool = True) -> dict:
 def save_upload(
     user_id:    str,
     filename:   str,
+    category:   str,
     sheet_name: str,
     header_row: int,
     headers:    list[str],
@@ -127,16 +137,17 @@ def save_upload(
         cur = conn.execute(
             """
             INSERT INTO excel_uploads
-              (filename, sheet_name, header_row, headers, rows,
+              (filename, category, sheet_name, header_row, headers, rows,
                row_count, uploaded_at, meta)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 filename,
+                category,
                 sheet_name,
                 header_row,
                 json.dumps(clean_headers, ensure_ascii=False),
-                "[]",  # Store empty list to save space, DuckDB is primary
+                "[]",  # DuckDB is primary
                 len(df),
                 datetime.now(timezone.utc).isoformat(),
                 json.dumps(meta or {}, ensure_ascii=False),
@@ -144,34 +155,61 @@ def save_upload(
         )
         record_id = cur.lastrowid
 
-    # ────── Parquet Saving ──────
-    parquet_path = _parquet_path(user_id, record_id)
-    parquet_success = False
+    # Save to Parquet
+    success = _save_parquet(user_id, int(record_id), clean_headers, df)
+    if not success:
+        # Fallback to SQLite JSON
+        rows_json = json.dumps(df.to_dict(orient="records"), ensure_ascii=False)
+        with _connect(user_id) as conn:
+            conn.execute("UPDATE excel_uploads SET rows = ? WHERE id = ?", (rows_json, record_id))
+
+    return get_upload(user_id, record_id, include_rows=False)
+
+
+def _save_parquet(user_id: str, upload_id: int, headers: list[str], data: Union[pd.DataFrame, list[dict]]) -> bool:
+    """Helper to save/validate Parquet file."""
+    parquet_path = _parquet_path(user_id, upload_id)
     try:
-        # Save using pyarrow engine - generally more stable for large files
+        if isinstance(data, list):
+            df = pd.DataFrame(data)
+        else:
+            df = data
+            
+        # Ensure parity with cleanup logic
+        df = df.astype(str)
+        df.replace("None", "", inplace=True)
+        df.replace("nan", "", inplace=True)
+
         df.to_parquet(parquet_path, engine='pyarrow', compression='snappy', index=False)
         
-        # Immediate validation: Can DuckDB actually read this file?
-        # This prevents "No magic bytes" errors later.
+        # Validate
         test_con = duckdb.connect()
-        test_con.execute(f"SELECT COUNT(*) FROM read_parquet('{str(parquet_path).replace('\\', '/')}')").fetchone()
+        p_str = str(parquet_path).replace("\\", "/")
+        test_con.execute(f"SELECT COUNT(*) FROM read_parquet('{p_str}')").fetchone()
         test_con.close()
-        parquet_success = True
+        return True
     except Exception as e:
-        print(f"DEBUG: Parquet save/validation failed: {e}. Falling back to SQLite JSON.")
+        print(f"DEBUG: Parquet save failed for {upload_id}: {e}")
         if parquet_path.exists():
             try: parquet_path.unlink()
             except: pass
+        return False
 
-        # Fallback: Save to SQLite as JSON only if Parquet fails
-        rows_json = json.dumps(df.to_dict(orient="records"), ensure_ascii=False)
-        with _connect(user_id) as conn:
-            conn.execute(
-                "UPDATE excel_uploads SET rows = ? WHERE id = ?",
-                (rows_json, record_id)
-            )
 
-    return get_upload(user_id, record_id, include_rows=False)
+def _fetch_all_rows(user_id: str, upload_id: int) -> list[dict]:
+    """Fetch all rows from either DuckDB or SQLite JSON."""
+    parquet_file = _parquet_path(user_id, upload_id)
+    if parquet_file.exists():
+        try:
+            p_str = str(parquet_file).replace("\\", "/")
+            df = duckdb.query(f"SELECT * FROM read_parquet('{p_str}')").to_df()
+            return df.to_dict(orient="records")
+        except Exception as e:
+            print(f"DEBUG: DuckDB fetch failed: {e}")
+            
+    # Fallback to SQLite
+    upload = get_upload(user_id, upload_id, include_rows=True)
+    return upload.get("rows", []) if upload else []
 
 
 def get_upload(user_id: str, upload_id: int, include_rows: bool = True) -> Optional[dict]:
@@ -207,7 +245,7 @@ def list_uploads(
         ).fetchone()[0]
         rows = conn.execute(
             """
-            SELECT id, filename, sheet_name, header_row,
+            SELECT id, filename, category, sheet_name, header_row,
                    headers, row_count, uploaded_at, meta
             FROM   excel_uploads
             ORDER  BY id DESC
@@ -218,10 +256,7 @@ def list_uploads(
 
     items = []
     for r in rows:
-        d = dict(r)
-        d["headers"] = json.loads(d["headers"])
-        d["meta"]    = json.loads(d["meta"])
-        d["rows"]    = [] # Ensure rows are never sent in list view
+        d = _row_to_dict(r, include_rows=False)
         items.append(d)
 
     return {
@@ -337,20 +372,88 @@ def get_upload_rows(
 
 
 def delete_upload(user_id: str, upload_id: int) -> bool:
-    """Delete an upload record and its Parquet file. Returns True if a row was deleted."""
-    # Delete parquet file if it exists
-    parquet_path = _parquet_path(user_id, upload_id)
-    if parquet_path.exists():
+    """Delete an upload record and its associated Parquet file."""
+    parquet_file = _parquet_path(user_id, upload_id)
+    if parquet_file.exists():
         try:
-            parquet_path.unlink()
-        except OSError:
+            parquet_file.unlink()
+        except:
             pass
 
     with _connect(user_id) as conn:
-        cur = conn.execute(
-            "DELETE FROM excel_uploads WHERE id = ?", (upload_id,)
+        res = conn.execute(
+            "DELETE FROM excel_uploads WHERE id = ?",
+            (upload_id,)
         )
-    return cur.rowcount > 0
+        return res.rowcount > 0
+
+
+def update_upload_row(user_id: str, upload_id: int, row_index: int, updated_row: dict) -> bool:
+    """Update a single row in the upload's data and regenerate Parquet."""
+    rows = _fetch_all_rows(user_id, upload_id)
+    if not rows or row_index < 0 or row_index >= len(rows):
+        return False
+
+    rows[row_index] = updated_row
+
+    upload = get_upload(user_id, upload_id, include_rows=False)
+
+    # Save Parquet first — if it fails, fall back to storing rows in SQLite JSON
+    # (avoids data loss: old order was SQLite→Parquet, which cleared SQLite before Parquet succeeded)
+    parquet_ok = _save_parquet(user_id, upload_id, upload["headers"], rows)
+
+    rows_val = "[]" if parquet_ok else json.dumps(rows, ensure_ascii=False)
+    with _connect(user_id) as conn:
+        conn.execute(
+            "UPDATE excel_uploads SET rows = ? WHERE id = ?",
+            (rows_val, upload_id)
+        )
+    return True
+
+
+def promote_header(user_id: str, upload_id: int, row_index: int) -> dict:
+    """
+    Promote a data row to be the new header.
+    Rows before the new header are discarded.
+    """
+    all_rows = _fetch_all_rows(user_id, upload_id)
+    if not all_rows or row_index < 0 or row_index >= len(all_rows):
+        raise ValueError("Invalid row index or no rows found")
+    
+    upload = get_upload(user_id, upload_id, include_rows=False)
+    if not upload:
+        raise ValueError("Upload record not found")
+        
+    old_headers = upload["headers"]
+    header_row_values = all_rows[row_index]
+    
+    import re
+    def _clean(h):
+        h = str(h).strip()
+        h = re.sub(r'[^a-zA-Z0-9]', '_', h)
+        return h if h and not h[0].isdigit() else f"col_{h}"
+
+    new_raw_headers = [header_row_values.get(h, f"col_{i}") for i, h in enumerate(old_headers)]
+    new_headers = [_clean(h) for h in new_raw_headers]
+    
+    remaining = all_rows[row_index+1:]
+    new_data_rows = []
+    for r in remaining:
+        vals = [r.get(h) for h in old_headers]
+        new_data_rows.append(dict(zip(new_headers, vals)))
+
+    with _connect(user_id) as conn:
+        conn.execute(
+            """
+            UPDATE excel_uploads 
+            SET headers = ?, rows = ?, row_count = ?, header_row = ?
+            WHERE id = ?
+            """,
+            (json.dumps(new_headers), "[]", len(new_data_rows), row_index, upload_id)
+        )
+
+    _save_parquet(user_id, upload_id, new_headers, new_data_rows)
+    return {"headers": new_headers, "row_count": len(new_data_rows)}
 
 
 def search_uploads(
@@ -368,14 +471,14 @@ def search_uploads(
         ).fetchone()[0]
         rows = conn.execute(
             """
-            SELECT id, filename, sheet_name, header_row,
+            SELECT id, filename, category, sheet_name, header_row,
                    headers, row_count, uploaded_at, meta
             FROM   excel_uploads
-            WHERE  filename LIKE ? OR sheet_name LIKE ?
+            WHERE  filename LIKE ? OR sheet_name LIKE ? OR category LIKE ?
             ORDER  BY id DESC
             LIMIT  ? OFFSET ?
             """,
-            (q, q, page_size, (page - 1) * page_size),
+            (q, q, q, page_size, (page - 1) * page_size),
         ).fetchall()
 
     items = []

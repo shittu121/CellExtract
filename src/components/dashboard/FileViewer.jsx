@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { authFetch } from '../../lib/api';
+import { authFetch, promoteHeader, updateRow } from '../../lib/api';
 import { ChevronLeftIcon } from '../icons';
+import EditableTable from './EditableTable';
 
 export default function FileViewer({ upload: initialUpload, onBack }) {
     // Active upload record — starts as the one passed in, changes on sheet switch
@@ -151,7 +152,7 @@ export default function FileViewer({ upload: initialUpload, onBack }) {
                     <div className="px-6 py-3 flex items-center gap-4 bg-gray-900/50 border-b border-gray-800 flex-wrap">
                         <div className="flex gap-4">
                             <div className="text-center">
-                                <p className="text-orange-400 font-bold text-lg">{activeUpload.row_count}</p>
+                                <p className="text-orange-400 font-bold text-lg">{total}</p>
                                 <p className="text-gray-500 text-xs">Total Rows</p>
                             </div>
                             <div className="w-px bg-gray-700" />
@@ -204,52 +205,50 @@ export default function FileViewer({ upload: initialUpload, onBack }) {
                     </div>
 
                     {/* Table */}
-                    <div className="flex-1 overflow-auto">
+                    <div className="flex-1 overflow-hidden flex flex-col">
                         {rows.length === 0 ? (
                             <div className="flex flex-col items-center justify-center py-20 text-center">
                                 <p className="text-gray-400">No rows match your filter.</p>
                             </div>
                         ) : (
-                            <table className="w-full text-left text-sm border-collapse">
-                                <thead className="sticky top-0 z-10 bg-gray-900 border-b border-gray-700">
-                                    <tr>
-                                        <th className="px-4 py-3 text-gray-500 text-xs font-semibold border-r border-gray-800 w-12">#</th>
-                                        {headers.map((col) => (
-                                            <th
-                                                key={col}
-                                                className="px-4 py-3 text-xs text-orange-300 font-semibold whitespace-nowrap border-r border-gray-800 last:border-r-0 uppercase tracking-wide"
-                                            >
-                                                {col}
-                                            </th>
-                                        ))}
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {rows.map((row, idx) => (
-                                        <tr
-                                            key={idx}
-                                            className="border-b border-gray-800/60 hover:bg-gray-800/50 transition-colors"
-                                        >
-                                            <td className="px-4 py-2.5 text-gray-600 text-xs border-r border-gray-800 font-mono">
-                                                {(page - 1) * PAGE_SIZE + idx + 1}
-                                            </td>
-                                            {headers.map((col) => (
-                                                <td
-                                                    key={col}
-                                                    className="px-4 py-2.5 text-gray-300 border-r border-gray-800 last:border-r-0 max-w-xs"
-                                                    title={row[col] != null ? String(row[col]) : ''}
-                                                >
-                                                    {row[col] != null ? (
-                                                        <span className="block truncate">{String(row[col])}</span>
-                                                    ) : (
-                                                        <span className="text-gray-600 italic text-xs">null</span>
-                                                    )}
-                                                </td>
-                                            ))}
-                                        </tr>
-                                    ))}
-                                </tbody>
-                            </table>
+                            <EditableTable 
+                                headers={headers}
+                                rows={rows}
+                                page={page}
+                                pageSize={PAGE_SIZE}
+                                onUpdateHeader={async (rowIndex) => {
+                                    try {
+                                        const absoluteIndex = (page - 1) * PAGE_SIZE + rowIndex;
+                                        const data = await promoteHeader(activeUpload.id, absoluteIndex);
+                                        
+                                        // Refresh the view
+                                        fetchRows(1);
+                                        // Update active upload in parent if needed (headers/row_count changed)
+                                        setActiveUpload(prev => ({ 
+                                            ...prev, 
+                                            headers: data.headers,
+                                            row_count: data.row_count
+                                        }));
+                                    } catch (err) {
+                                        alert(err.message);
+                                    }
+                                }}
+                                onUpdateRow={async (rowIndex, col, value) => {
+                                    try {
+                                        const absoluteIndex = (page - 1) * PAGE_SIZE + rowIndex;
+                                        const updatedRow = { ...rows[rowIndex], [col]: value };
+                                        
+                                        await updateRow(activeUpload.id, absoluteIndex, updatedRow);
+
+                                        // Optimistic update
+                                        const newRows = [...rows];
+                                        newRows[rowIndex] = updatedRow;
+                                        setRows(newRows);
+                                    } catch (err) {
+                                        alert(err.message);
+                                    }
+                                }}
+                            />
                         )}
                     </div>
 

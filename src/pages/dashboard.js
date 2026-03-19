@@ -23,7 +23,7 @@ export default function Dashboard() {
       {/* Top Bar */}
       <header className="flex-shrink-0 h-14 flex items-center justify-between px-6 border-b border-gray-800 bg-gray-950/95 backdrop-blur-sm z-20">
         <div className="flex items-center gap-3">
-          <img src="/logo.png" alt="CellExtract" className="h-8 w-auto" />
+          <img src="/cellextractlogo.svg" alt="CellExtract" className="h-9 w-auto" />
           <span className="text-gray-600 text-sm">|</span>
           <span className="text-gray-400 text-sm font-medium">Dashboard</span>
         </div>

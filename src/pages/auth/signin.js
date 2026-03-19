@@ -1,21 +1,30 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/router';
 import Link from 'next/link';
+import { API_BASE } from '@/lib/api';
 
 export default function SignIn() {
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
     const [error, setError] = useState('');
+    const [message, setMessage] = useState('');
     const [loading, setLoading] = useState(false);
     const router = useRouter();
+
+    useEffect(() => {
+        if (router.query.msg) {
+            setMessage(router.query.msg);
+        }
+    }, [router.query]);
 
     const handleSignIn = async (e) => {
         e.preventDefault();
         setError('');
+        setMessage('');
         setLoading(true);
 
         try {
-            const res = await fetch('http://localhost:5000/api/auth/login', {
+            const res = await fetch(`${API_BASE}/api/auth/login`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ email, password }),
@@ -31,8 +40,8 @@ export default function SignIn() {
             localStorage.setItem('token', data.data.access_token);
             localStorage.setItem('user', JSON.stringify(data.data.user));
 
-            // Redirect to home
-            router.push('/');
+            // Redirect to home or intended destination
+            router.push('/dashboard');
         } catch (err) {
             setError(err.message);
         } finally {
@@ -50,6 +59,11 @@ export default function SignIn() {
                     {error && (
                         <div className="bg-red-500/10 border border-red-500 text-red-500 rounded p-3 text-sm text-center">
                             {error}
+                        </div>
+                    )}
+                    {message && (
+                        <div className="bg-blue-500/10 border border-blue-500 text-blue-400 rounded p-3 text-sm text-center">
+                            {message}
                         </div>
                     )}
                     <div className="space-y-4">

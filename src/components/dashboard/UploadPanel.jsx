@@ -5,9 +5,10 @@ import { UploadIcon, SheetIcon, CheckIcon, Spinner } from '../icons';
 import UploadPreview from './UploadPreview';
 
 // upload one sheet
-async function uploadSheet(file, sheetName, headerRow) {
+async function uploadSheet(file, category, sheetName, headerRow) {
     const fd = new FormData();
     fd.append('file', file);
+    fd.append('category', category || 'Excel');
     if (sheetName) fd.append('sheet_name', sheetName);
     if (headerRow !== '' && headerRow !== null && !isNaN(headerRow)) {
         fd.append('force_header_row', headerRow);
@@ -33,6 +34,17 @@ async function fetchPreviewRows(uploadId) {
     return { headers: json.data.headers || [], rows: json.data.rows || [], total: json.data.total || 0 };
 }
 
+const CATEGORY_MAP = {
+    'Excel': { accept: '.xlsx,.xls,.xlsm', label: '.xlsx · .xls · .xlsm', active: true },
+    'CSV': { accept: '.csv', label: '.csv', active: true },
+    'PDF': { accept: '.pdf', label: '.pdf', active: false },
+    'Word': { accept: '.docx,.doc', label: '.docx · .doc', active: false },
+    'Database': { accept: '.sql,.sqlite,.db', label: '.sql · .sqlite', active: false },
+    'Web': { accept: '.html,.htm', label: '.html', active: false },
+    'API': { accept: '.json', label: '.json', active: false },
+    'Other': { accept: '*/*', label: 'any', active: false },
+};
+
 export default function UploadPanel({ onUploadSuccess }) {
     const [file, setFile] = useState(null);
     const [sheets, setSheets] = useState([]);
@@ -40,6 +52,7 @@ export default function UploadPanel({ onUploadSuccess }) {
     const [sheetsError, setSheetsError] = useState('');
     const [mode, setMode] = useState('all'); // 'all' | 'single'
     const [selectedSheet, setSelectedSheet] = useState('');
+    const [category, setCategory] = useState('Excel');
     const [uploadLoading, setUploadLoading] = useState(false);
     const [progress, setProgress] = useState(null); // { current, total, sheetName }
     const [uploadError, setUploadError] = useState('');
@@ -67,6 +80,11 @@ export default function UploadPanel({ onUploadSuccess }) {
 
         const ext = chosen.name.split('.').pop().toLowerCase();
         if (ext === 'csv') { setMode('single'); return; }
+        // For PDF/Word/etc skip sheet discovery
+        if (['pdf', 'docx', 'doc', 'json', 'sql', 'sqlite', 'db', 'html'].includes(ext)) {
+            setMode('single');
+            return;
+        }
 
         setSheetsLoading(true);
         try {
@@ -101,7 +119,9 @@ export default function UploadPanel({ onUploadSuccess }) {
         setActivePreview('');
 
         const isCSV = file.name.toLowerCase().endsWith('.csv');
-        const sheetsToUpload = isCSV
+        const isComplex = file.name.toLowerCase().match(/\.(xlsx|xls|xlsm)$/);
+
+        const sheetsToUpload = (!isComplex)
             ? [null]
             : mode === 'all' && sheets.length > 0
                 ? sheets
@@ -112,7 +132,7 @@ export default function UploadPanel({ onUploadSuccess }) {
             for (let i = 0; i < sheetsToUpload.length; i++) {
                 const sName = sheetsToUpload[i];
                 setProgress({ current: i + 1, total: sheetsToUpload.length, sheetName: sName || file.name });
-                const uploadData = await uploadSheet(file, sName || undefined, headerRow);
+                const uploadData = await uploadSheet(file, category, sName || undefined, headerRow);
                 const preview = await fetchPreviewRows(uploadData.id);
                 results.push({ sheetName: uploadData.sheet_name, upload: uploadData, ...preview });
             }
@@ -138,7 +158,7 @@ export default function UploadPanel({ onUploadSuccess }) {
         }
     };
 
-    const isExcel = file && !file.name.toLowerCase().endsWith('.csv');
+    const isExcel = file && file.name.toLowerCase().match(/\.(xlsx|xls|xlsm)$/);
     const multipleSheets = isExcel && sheets.length > 1;
 
     return (
@@ -147,7 +167,7 @@ export default function UploadPanel({ onUploadSuccess }) {
             <div className="px-6 py-5 border-b border-gray-800">
                 <h2 className="text-xl font-bold text-white">Upload Data File</h2>
                 <p className="text-gray-400 text-sm mt-0.5">
-                    Upload an Excel workbook — import all sheets so you can switch between them when viewing.
+                    Select a category and upload your source file for cell extraction.
                 </p>
             </div>
 
@@ -155,18 +175,53 @@ export default function UploadPanel({ onUploadSuccess }) {
             <div className="px-6 py-6">
                 <div className="bg-gray-800/80 border border-gray-700 rounded-2xl p-6 max-w-2xl">
                     <form onSubmit={handleUpload} className="flex flex-col gap-5">
+                        {/* Data Category */}
+                        <div>
+                            <label className="block text-white text-sm font-semibold mb-3">
+                                Data Category
+                            </label>
+                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                                {Object.entries(CATEGORY_MAP).map(([cat, info]) => (
+                                    <div key={cat} className="relative group">
+                                        <button
+                                            type="button"
+                                            disabled={!info.active}
+                                            onClick={() => {
+                                                if (!info.active) return;
+                                                setCategory(cat);
+                                                setFile(null); // Clear file when category changes to avoid mismatch
+                                                if (fileInputRef.current) fileInputRef.current.value = '';
+                                            }}
+                                            className={`w-full px-3 py-2 rounded-xl text-xs font-bold transition border relative ${category === cat
+                                                    ? 'bg-orange-500 border-orange-500 text-white shadow-lg shadow-orange-500/20'
+                                                    : !info.active
+                                                        ? 'bg-gray-900/50 border-gray-800 text-gray-600 cursor-not-allowed opacity-60'
+                                                        : 'bg-gray-900 border-gray-700 text-gray-400 hover:border-gray-500'
+                                                }`}
+                                        >
+                                            {cat}
+                                        </button>
+                                        {!info.active && (
+                                            <div className="absolute -top-8 left-1/2 -translate-x-1/2 bg-gray-900 text-gray-200 text-[10px] px-2 py-1 rounded border border-gray-700 opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap z-50">
+                                                Coming Soon
+                                            </div>
+                                        )}
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
 
                         {/* File picker */}
                         <div>
                             <label className="block text-white text-sm font-semibold mb-2">
-                                Select File
-                                <span className="ml-2 text-gray-500 font-normal">.xlsx · .xls · .xlsm · .csv</span>
+                                Select {category} File
+                                <span className="ml-2 text-gray-500 font-normal">{CATEGORY_MAP[category].label}</span>
                             </label>
                             <input
                                 ref={fileInputRef}
                                 id="upload-file-input"
                                 type="file"
-                                accept=".xlsx,.xls,.xlsm,.csv"
+                                accept={CATEGORY_MAP[category].accept}
                                 onChange={handleFileChange}
                                 className="block w-full text-gray-300 file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-sm file:font-semibold file:bg-orange-500 file:text-white hover:file:bg-orange-600 file:transition file:cursor-pointer cursor-pointer"
                             />

@@ -25,10 +25,8 @@ const Navbar = () => {
       <div className='flex items-center justify-between'>
         {/* Logo & Title */}
         <Link href="/" className='flex items-center gap-3 cursor-pointer'>
-          <div className='w-8 h-8 bg-orange-500 rounded-lg flex items-center justify-center'>
-            <span className='text-white font-bold text-sm'>CE</span>
-          </div>
-          <h1 className='text-lg font-bold text-white'>CellExtract</h1>
+          <img src="/cellextractlogo.svg" alt="CellExtract Logo" className="h-10 w-auto" />
+          <h1 className='text-xl font-bold text-white tracking-tight'>CellExtract</h1>
         </Link>
 
         {/* Desktop Navigation - Hidden on small screens */}

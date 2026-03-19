@@ -390,3 +390,27 @@ def list_sheets(file_data: Union[bytes, str, Path]) -> list[str]:
     else:
         wb = openpyxl.load_workbook(io.BytesIO(file_data), read_only=True)
     return wb.sheetnames
+
+
+def parse_pdf(file_data: bytes) -> dict:
+    """Placeholder for PDF extraction."""
+    return {
+        "sheet_name": "PDF Content",
+        "header_row": 0,
+        "headers":    ["Content"],
+        "rows":       [{"Content": "PDF extraction not fully implemented yet."}],
+        "row_count":  1,
+        "score":      100.0,
+    }
+
+
+def parse_word(file_data: bytes) -> dict:
+    """Placeholder for Word extraction."""
+    return {
+        "sheet_name": "Word Content",
+        "header_row": 0,
+        "headers":    ["Content"],
+        "rows":       [{"Content": "Word extraction not fully implemented yet."}],
+        "row_count":  1,
+        "score":      100.0,
+    }

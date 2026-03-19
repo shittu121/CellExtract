@@ -31,7 +31,7 @@ MONGO_URI: str = os.getenv("MONGO_URI", "mongodb://localhost:27017/cellextract_a
 
 # ── JWT ─────────────────────────────────────────────────────────────────────────
 JWT_SECRET_KEY: str = os.getenv("JWT_SECRET_KEY", "cellextract-desktop-secret-123")
-JWT_ACCESS_TOKEN_EXPIRES_HOURS: int = int(os.getenv("JWT_ACCESS_TOKEN_EXPIRES_HOURS", 72))
+JWT_ACCESS_TOKEN_EXPIRES_HOURS: int = int(os.getenv("JWT_ACCESS_TOKEN_EXPIRES_HOURS", 8760)) # Default to 1 year
 
 # ── Flask ────────────────────────────────────────────────────────────────────────
 FLASK_HOST: str = "127.0.0.1" # Only listen for local app requests

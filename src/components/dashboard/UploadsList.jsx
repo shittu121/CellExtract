@@ -164,7 +164,12 @@ export default function UploadsList({ onView }) {
 
                                     {/* Info */}
                                     <div className="flex-1 min-w-0">
-                                        <p className="text-white font-semibold text-sm truncate">{upload.filename}</p>
+                                        <div className="flex items-center gap-2">
+                                            <p className="text-white font-semibold text-sm truncate">{upload.filename}</p>
+                                            <span className="text-[10px] px-2 py-0.5 rounded-full bg-gray-900 border border-gray-700 text-gray-400 font-bold uppercase tracking-wider">
+                                                {upload.category || 'Excel'}
+                                            </span>
+                                        </div>
                                         <div className="flex gap-3 mt-1 flex-wrap">
                                             {upload._sheetCount > 1 ? (
                                                 <span className="text-xs bg-orange-500/20 border border-orange-500/30 text-orange-300 px-1.5 py-0.5 rounded font-medium">{upload._sheetCount} Sheets</span>

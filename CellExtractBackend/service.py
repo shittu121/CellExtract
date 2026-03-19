@@ -24,7 +24,7 @@ class ServiceError(Exception):
         self.status = status
 
 
-ALLOWED_EXTENSIONS = {".xlsx", ".xls", ".xlsm", ".csv"}
+ALLOWED_EXTENSIONS = {".xlsx", ".xls", ".xlsm", ".csv", ".pdf", ".docx", ".doc"}
 
 
 def _extension(filename: str) -> str:
@@ -37,11 +37,12 @@ def process_upload(
     user_id:          str,
     file_bytes:       bytes,
     filename:         str,
+    category:         str = 'Excel',
     sheet_name:       Optional[str] = None,
     force_header_row: Optional[int] = None,
 ) -> dict:
     """
-    Parse an uploaded Excel/CSV file and save results to the user's local DB.
+    Parse an uploaded file and save results to the user's local DB.
 
     Returns the saved upload record.
     """
@@ -53,7 +54,7 @@ def process_upload(
 
     # 1) Stop early if we already know the target sheet exists
     if sheet_name and local_db.upload_exists(user_id, filename, sheet_name):
-        raise ServiceError(f"Sheet '{sheet_name}' from file '{filename}' has already been uploaded.")
+        raise ServiceError(f"File/Sheet '{sheet_name}' from file '{filename}' has already been uploaded.")
 
     try:
         if ext == ".csv":
@@ -61,6 +62,10 @@ def process_upload(
                 file_bytes,
                 force_header_row=force_header_row,
             )
+        elif ext == ".pdf":
+            parsed = smart_extractor.parse_pdf(file_bytes)
+        elif ext in {".docx", ".doc"}:
+            parsed = smart_extractor.parse_word(file_bytes)
         else:
             parsed = smart_extractor.parse_excel(
                 file_bytes,
@@ -78,6 +83,7 @@ def process_upload(
     record = local_db.save_upload(
         user_id    = user_id,
         filename   = filename,
+        category   = category,
         sheet_name = actual_sheet,
         header_row = parsed["header_row"],
         headers    = parsed["headers"],
@@ -141,3 +147,11 @@ def search_uploads(
     if not query or not query.strip():
         raise ServiceError("Search query must not be empty.")
     return local_db.search_uploads(user_id, query.strip(), page=page, page_size=page_size)
+
+
+def update_row(user_id: str, upload_id: int, row_index: int, updated_row: dict) -> bool:
+    return local_db.update_upload_row(user_id, upload_id, row_index, updated_row)
+
+
+def promote_header(user_id: str, upload_id: int, row_index: int) -> dict:
+    return local_db.promote_header(user_id, upload_id, row_index)
