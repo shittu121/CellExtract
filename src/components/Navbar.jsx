@@ -37,10 +37,6 @@ const Navbar = () => {
           <Link href="/dashboard" className='text-sm text-gray-300 hover:text-white transition'>
             Dashboard
           </Link>
-          <Link href="#" className='text-sm text-gray-300 hover:text-white transition'>
-            Docs
-          </Link>
-
           {isAuthenticated ? (
             <button
               onClick={handleSignOut}

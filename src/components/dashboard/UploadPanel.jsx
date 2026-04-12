@@ -1,6 +1,6 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { motion } from 'framer-motion';
-import { API_BASE, getToken } from '../../lib/api';
+import { API_BASE, getToken, getErrorMessage } from '../../lib/api';
 import { UploadIcon, SheetIcon, CheckIcon, Spinner } from '../icons';
 import UploadPreview from './UploadPreview';
 
@@ -45,7 +45,7 @@ const CATEGORY_MAP = {
     'Other': { accept: '*/*', label: 'any', active: false },
 };
 
-export default function UploadPanel({ onUploadSuccess }) {
+export default function UploadPanel({ onUploadSuccess, droppedFile, onDroppedFileConsumed }) {
     const [file, setFile] = useState(null);
     const [sheets, setSheets] = useState([]);
     const [sheetsLoading, setSheetsLoading] = useState(false);
@@ -61,10 +61,26 @@ export default function UploadPanel({ onUploadSuccess }) {
     const [headerRow, setHeaderRow] = useState(''); // User manual override
     const [showManualHeader, setShowManualHeader] = useState(false); // Only show after failure
     const fileInputRef = useRef(null);
+    const [dropHover, setDropHover] = useState(false);
 
-    // ── file selected → discover sheets ──────────────────────────────────────
-    const handleFileChange = async (e) => {
-        const chosen = e.target.files?.[0] ?? null;
+    // Accept a dropped file from the global drag-and-drop zone in dashboard.js
+    useEffect(() => {
+        if (droppedFile) {
+            processFile(droppedFile);
+            if (onDroppedFileConsumed) onDroppedFileConsumed();
+        }
+    }, [droppedFile]); // eslint-disable-line react-hooks/exhaustive-deps
+
+    // ── local drop zone handlers ──────────────────────────────────────────────
+    const handleLocalDrop = (e) => {
+        e.preventDefault();
+        setDropHover(false);
+        const f = e.dataTransfer.files?.[0];
+        if (f) processFile(f);
+    };
+
+    // ── shared file processor ─────────────────────────────────────────────────
+    const processFile = async (chosen) => {
         setFile(chosen);
         setSheets([]);
         setSelectedSheet('');
@@ -80,7 +96,6 @@ export default function UploadPanel({ onUploadSuccess }) {
 
         const ext = chosen.name.split('.').pop().toLowerCase();
         if (ext === 'csv') { setMode('single'); return; }
-        // For PDF/Word/etc skip sheet discovery
         if (['pdf', 'docx', 'doc', 'json', 'sql', 'sqlite', 'db', 'html'].includes(ext)) {
             setMode('single');
             return;
@@ -101,11 +116,17 @@ export default function UploadPanel({ onUploadSuccess }) {
             setSheets(list);
             if (list.length > 0) setSelectedSheet(list[0]);
         } catch (err) {
-            setSheetsError(err.message);
+            setSheetsError(getErrorMessage(err));
             setMode('single');
         } finally {
             setSheetsLoading(false);
         }
+    };
+
+    // ── file input change ─────────────────────────────────────────────────────
+    const handleFileChange = (e) => {
+        const chosen = e.target.files?.[0] ?? null;
+        if (chosen) processFile(chosen);
     };
 
     // ── upload ────────────────────────────────────────────────────────────────
@@ -147,9 +168,10 @@ export default function UploadPanel({ onUploadSuccess }) {
 
             if (onUploadSuccess) onUploadSuccess(results.map((r) => r.upload));
         } catch (err) {
-            setUploadError(err.message);
+            const msg = getErrorMessage(err);
+            setUploadError(msg);
             // If detection failed, show the manual input field
-            if (err.message.toLowerCase().includes('detect')) {
+            if (err.message?.toLowerCase().includes('detect')) {
                 setShowManualHeader(true);
             }
         } finally {
@@ -162,7 +184,7 @@ export default function UploadPanel({ onUploadSuccess }) {
     const multipleSheets = isExcel && sheets.length > 1;
 
     return (
-        <div className="flex flex-col h-full bg-gradient-to-b from-gray-950 to-gray-900 overflow-auto">
+        <div className="flex flex-col h-full bg-linear-to-b from-gray-950 to-gray-900 overflow-auto">
             {/* Page header */}
             <div className="px-6 py-5 border-b border-gray-800">
                 <h2 className="text-xl font-bold text-white">Upload Data File</h2>
@@ -211,26 +233,59 @@ export default function UploadPanel({ onUploadSuccess }) {
                             </div>
                         </div>
 
-                        {/* File picker */}
+                        {/* File picker — with drag-and-drop zone */}
                         <div>
                             <label className="block text-white text-sm font-semibold mb-2">
                                 Select {category} File
                                 <span className="ml-2 text-gray-500 font-normal">{CATEGORY_MAP[category].label}</span>
                             </label>
-                            <input
-                                ref={fileInputRef}
-                                id="upload-file-input"
-                                type="file"
-                                accept={CATEGORY_MAP[category].accept}
-                                onChange={handleFileChange}
-                                className="block w-full text-gray-300 file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-sm file:font-semibold file:bg-orange-500 file:text-white hover:file:bg-orange-600 file:transition file:cursor-pointer cursor-pointer"
-                            />
-                            {file && (
-                                <p className="mt-2 text-xs text-gray-400">
-                                    Selected: <span className="text-orange-400 font-medium">{file.name}</span>
-                                    {' '}({(file.size / 1024).toFixed(1)} KB)
-                                </p>
-                            )}
+
+                            {/* Drop zone */}
+                            <div
+                                onDragOver={e => { e.preventDefault(); setDropHover(true); }}
+                                onDragLeave={() => setDropHover(false)}
+                                onDrop={handleLocalDrop}
+                                onClick={() => fileInputRef.current?.click()}
+                                className={`relative flex flex-col items-center justify-center gap-3 w-full min-h-[120px] rounded-xl border-2 border-dashed cursor-pointer transition-all ${
+                                    dropHover
+                                        ? 'border-orange-500 bg-orange-500/10'
+                                        : file
+                                        ? 'border-orange-500/50 bg-orange-500/5'
+                                        : 'border-gray-700 bg-gray-900/60 hover:border-gray-500 hover:bg-gray-800/60'
+                                }`}
+                            >
+                                <input
+                                    ref={fileInputRef}
+                                    type="file"
+                                    accept={CATEGORY_MAP[category].accept}
+                                    onChange={handleFileChange}
+                                    className="hidden"
+                                />
+
+                                {file ? (
+                                    <>
+                                        <div className="w-10 h-10 bg-orange-500/15 rounded-xl flex items-center justify-center">
+                                            <svg className="w-5 h-5 text-orange-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8}>
+                                                <path strokeLinecap="round" strokeLinejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                                            </svg>
+                                        </div>
+                                        <div className="text-center">
+                                            <p className="text-orange-400 font-semibold text-sm">{file.name}</p>
+                                            <p className="text-gray-500 text-xs mt-0.5">{(file.size / 1024).toFixed(1)} KB · Click to change</p>
+                                        </div>
+                                    </>
+                                ) : (
+                                    <>
+                                        <svg className="w-8 h-8 text-gray-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5}>
+                                            <path strokeLinecap="round" strokeLinejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
+                                        </svg>
+                                        <div className="text-center">
+                                            <p className="text-gray-300 text-sm font-medium">Drop file here or <span className="text-orange-400">click to browse</span></p>
+                                            <p className="text-gray-600 text-xs mt-0.5">{CATEGORY_MAP[category].label}</p>
+                                        </div>
+                                    </>
+                                )}
+                            </div>
                         </div>
 
                         {/* Sheet options — Excel only */}

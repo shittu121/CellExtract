@@ -2,12 +2,34 @@ const { app, BrowserWindow } = require("electron");
 const serve = require("electron-serve").default;
 const path = require("path");
 const { spawn } = require("child_process");
+const http = require("http");
 
 const appServe = app.isPackaged ? serve({
   directory: path.join(__dirname, "out")
 }) : null;
 
 let pyProc = null;
+
+// Poll http://localhost:5000/ until it responds OK, then resolve.
+// Gives up after maxWaitMs and resolves anyway so the window always shows.
+const waitForBackend = (maxWaitMs = 20000, intervalMs = 500) => {
+  return new Promise((resolve) => {
+    const start = Date.now();
+    const check = () => {
+      const req = http.get("http://localhost:5000/", (res) => {
+        if (res.statusCode === 200) return resolve(true);
+        retry();
+      });
+      req.on("error", retry);
+      req.setTimeout(400, () => { req.destroy(); retry(); });
+    };
+    const retry = () => {
+      if (Date.now() - start >= maxWaitMs) return resolve(false);
+      setTimeout(check, intervalMs);
+    };
+    check();
+  });
+};
 
 const startBackend = () => {
   let pythonPath = "python";
@@ -50,6 +72,19 @@ const createWindow = () => {
     }
   });
 
+  return win;
+};
+
+app.on("ready", async () => {
+  startBackend();
+  const win = createWindow();
+
+  // Show loading screen immediately so users see progress instead of a blank window
+  win.loadFile(path.join(__dirname, "loading.html"));
+
+  // Wait up to 20s for Python backend to become ready, then navigate to the app
+  await waitForBackend(20000, 500);
+
   if (app.isPackaged) {
     appServe(win).then(() => {
       win.loadURL("app://-");
@@ -58,11 +93,6 @@ const createWindow = () => {
     win.loadURL("http://localhost:3000");
     win.webContents.openDevTools();
   }
-}
-
-app.on("ready", () => {
-  startBackend();
-  createWindow();
 });
 
 app.on("window-all-closed", () => {

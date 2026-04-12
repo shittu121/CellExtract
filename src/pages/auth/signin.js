@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/router';
 import Link from 'next/link';
-import { API_BASE } from '@/lib/api';
+import { API_BASE, getErrorMessage } from '@/lib/api';
 
 export default function SignIn() {
     const [email, setEmail] = useState('');
@@ -43,7 +43,7 @@ export default function SignIn() {
             // Redirect to home or intended destination
             router.push('/dashboard');
         } catch (err) {
-            setError(err.message);
+            setError(getErrorMessage(err));
         } finally {
             setLoading(false);
         }

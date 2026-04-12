@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useRouter } from 'next/router';
 import Link from 'next/link';
+import { getErrorMessage } from '@/lib/api';
 
 export default function SignUp() {
     const [email, setEmail] = useState('');
@@ -35,7 +36,7 @@ export default function SignUp() {
             // Redirect to home
             router.push('/');
         } catch (err) {
-            setError(err.message);
+            setError(getErrorMessage(err));
         } finally {
             setLoading(false);
         }

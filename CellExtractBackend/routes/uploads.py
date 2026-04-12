@@ -153,6 +153,32 @@ def get_upload_rows(upload_id: int):
     return ok(result)
 
 
+@uploads_bp.post("/create")
+@jwt_required()
+def create_dataset():
+    """
+    Create a new dataset from scratch (no file upload).
+    Body: { name, category, headers: [str], rows: [{col: val}] }
+    """
+    user_id = get_jwt_identity()
+    body = request.get_json(silent=True) or {}
+    name     = body.get("name", "").strip()
+    category = body.get("category", "Manual").strip()
+    headers  = body.get("headers", [])
+    rows     = body.get("rows", [])
+
+    if not isinstance(headers, list):
+        return err("'headers' must be a list of column names.")
+    try:
+        record = service.create_dataset(user_id, name, category, headers, rows)
+        record.pop("rows", None)
+        return ok(record, 201)
+    except service.ServiceError as exc:
+        return err(str(exc), exc.status)
+    except Exception as exc:
+        return err(str(exc))
+
+
 @uploads_bp.delete("/<int:upload_id>")
 @jwt_required()
 def delete_upload(upload_id: int):

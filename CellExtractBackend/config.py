@@ -1,14 +1,24 @@
 """
 config.py – centralized configuration for the compiled desktop app.
-Auth (Cloud-based): MongoDB for user accounts and global tracking.
-Data (Local-only): SQLite / Parquet for personal business data.
+Auth (Local): SQLite for user accounts stored on-device.
+Data (Local): SQLite / Parquet for personal business data.
 """
 import os
 import sys
 from pathlib import Path
 from dotenv import load_dotenv
 
-load_dotenv()
+def _find_env_file() -> Path | None:
+    """Locate .env whether running from source or as a PyInstaller bundle."""
+    if getattr(sys, 'frozen', False):
+        # Frozen: .env sits next to the .exe, not in the temp extraction dir
+        return Path(sys.executable).parent / ".env"
+    # Dev: .env is in the same directory as this config.py file
+    return Path(__file__).parent / ".env"
+
+_env = _find_env_file()
+if _env and _env.exists():
+    load_dotenv(_env)
 
 def get_base_dir():
     """Return the base directory for local data storage (SQLite/Parquet)."""
@@ -24,10 +34,6 @@ def get_base_dir():
     
     base.mkdir(parents=True, exist_ok=True)
     return base
-
-# ── MongoDB (Central Auth) ──────────────────────────────────────────────────
-# This URI should point to your cloud instance (e.g. MongoDB Atlas) for tracking across devices
-MONGO_URI: str = os.getenv("MONGO_URI", "mongodb://localhost:27017/cellextract_auth")
 
 # ── JWT ─────────────────────────────────────────────────────────────────────────
 JWT_SECRET_KEY: str = os.getenv("JWT_SECRET_KEY", "cellextract-desktop-secret-123")

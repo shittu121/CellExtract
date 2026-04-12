@@ -1,343 +1,311 @@
-import React, { useState } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+/**
+ * DesktopHome.jsx
+ *
+ * App home screen — shown at route "/".
+ *
+ * Unauthenticated  → clean welcome / sign-in prompt
+ * Authenticated    → functional home: recent files + quick-access use cases
+ */
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/router';
+import { authFetch } from '@/lib/api';
 
-function NavigationModal({ onClose }) {
-  const steps = [
-    {
-      title: '📁 1. Dashboard & Uploads',
-      desc: 'Head over to the Dashboard. Use the sidebar to navigate between your previously uploaded files and the new upload panel.'
-    },
-    {
-      title: '📤 2. Uploading Data',
-      desc: 'Select an Excel or CSV file. If it has multiple sheets, you can choose to import them all at once or pick just a single sheet. The progress bar will guide you.'
-    },
-    {
-      title: '👀 3. Viewing & Switching',
-      desc: 'Once uploaded, click "View" on any file. If you uploaded multiple sheets from one workbook, you can easily switch between them using the sheet tabs at the top.'
-    },
-    {
-      title: '🔎 4. Filtering Data',
-      desc: 'Inside the viewer, use the filter dropdown to quickly search for specific rows based on column values.'
-    }
-  ];
+// ── helpers ───────────────────────────────────────────────────────────────────
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
-      <motion.div
-        initial={{ opacity: 0, scale: 0.95, y: 10 }}
-        animate={{ opacity: 1, scale: 1, y: 0 }}
-        exit={{ opacity: 0, scale: 0.95, y: 10 }}
-        transition={{ duration: 0.2 }}
-        className="bg-gray-900 border border-gray-700 rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden flex flex-col"
-      >
-        <div className="p-6 border-b border-gray-800 flex items-center justify-between">
-          <h2 className="text-xl font-bold text-white">How to Navigate Menu</h2>
-          <button
-            onClick={onClose}
-            className="text-gray-400 hover:text-white transition w-8 h-8 flex items-center justify-center rounded-lg hover:bg-gray-800"
-          >
-            ✕
-          </button>
-        </div>
-
-        <div className="p-6 space-y-6 overflow-y-auto max-h-[60vh]">
-          {steps.map((step, idx) => (
-            <div key={idx} className="flex gap-4">
-              <div className="flex-1">
-                <h3 className="text-orange-400 font-bold mb-1">{step.title}</h3>
-                <p className="text-gray-300 text-sm leading-relaxed">{step.desc}</p>
-              </div>
-            </div>
-          ))}
-        </div>
-
-        <div className="p-6 border-t border-gray-800 bg-gray-950/50 flex justify-end gap-3">
-          <button
-            onClick={onClose}
-            className="px-5 py-2 rounded-lg text-sm font-semibold text-gray-300 hover:text-white border border-gray-700 hover:bg-gray-800 transition"
-          >
-            Got it
-          </button>
-          <Link
-            href="/dashboard"
-            className="px-5 py-2 rounded-lg text-sm font-semibold bg-orange-500 hover:bg-orange-600 text-white transition"
-          >
-            Go to Dashboard
-          </Link>
-        </div>
-      </motion.div>
-    </div>
-  );
+function timeAgo(isoString) {
+    if (!isoString) return '';
+    const diff = Date.now() - new Date(isoString).getTime();
+    const m = Math.floor(diff / 60000);
+    if (m < 1)  return 'just now';
+    if (m < 60) return `${m}m ago`;
+    const h = Math.floor(m / 60);
+    if (h < 24) return `${h}h ago`;
+    const d = Math.floor(h / 24);
+    return `${d}d ago`;
 }
 
-export default function DesktopHome() {
-  const [activeTab, setActiveTab] = useState('overview');
-  const [showModal, setShowModal] = useState(false);
+function fileExt(filename) {
+    return filename?.split('.').pop()?.toUpperCase() ?? 'FILE';
+}
 
-  const features = [
-    {
-      icon: '📊',
-      title: 'Data Import',
-      description: 'Import from Excel, PDF, Word, CSV, and databases'
-    },
-    {
-      icon: '🔍',
-      title: 'Smart Analysis',
-      description: 'Automatically analyze and extract insights from your data'
-    },
-    {
-      icon: '🤖',
-      title: 'AI-Powered',
-      description: 'Generate reports, validate records, and apply custom logic'
-    },
-    {
-      icon: '🔗',
-      title: 'Integrations',
-      description: 'Connect with your favorite tools and services'
-    },
-    {
-      icon: '⚙️',
-      title: 'Customizable',
-      description: 'Tailor solutions to your specific use cases'
-    },
-    {
-      icon: '🚀',
-      title: 'Scale Ready',
-      description: 'Handle datasets from hundreds to millions of records'
-    }
-  ];
+function extColor(ext) {
+    if (['XLSX', 'XLS', 'XLSB'].includes(ext)) return 'bg-green-500/15 text-green-400 border-green-500/25';
+    if (ext === 'CSV') return 'bg-blue-500/15 text-blue-400 border-blue-500/25';
+    return 'bg-gray-700/50 text-gray-400 border-gray-700';
+}
 
-  const useCases = [
-    'Customer Segmentation & Analysis',
-    'Churn Detection & Reactivation',
-    'Report Generation & Automation',
-    'Data Validation & Verification',
-    'Custom Business Logic',
-    'Data Search & Query Databases'
-  ];
+// ── Sub-components ────────────────────────────────────────────────────────────
 
-  return (
-    <div className='flex-1 bg-gradient-to-b from-gray-950 to-gray-900 overflow-auto'>
-      {/* Welcome Section */}
-      <div className='px-8 py-8 border-b border-gray-800 flex justify-between items-start flex-wrap gap-4'>
-        <motion.div
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.5 }}
-          className="max-w-2xl"
+function RecentFileRow({ upload }) {
+    const ext = fileExt(upload.filename);
+    return (
+        <Link
+            href="/dashboard"
+            className="flex items-center gap-3 px-4 py-3 rounded-xl border border-gray-800 bg-gray-900 hover:border-gray-600 hover:bg-gray-900/80 transition group"
         >
-          <h1 className='text-3xl font-bold text-white mb-2'>Welcome to CellExtract</h1>
-          <p className='text-gray-400 text-lg'>
-            Transform your data into actionable insights with AI-powered analysis and custom solutions
-          </p>
-        </motion.div>
+            <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded border shrink-0 ${extColor(ext)}`}>
+                {ext}
+            </span>
+            <div className="flex-1 min-w-0">
+                <p className="text-sm font-semibold text-white truncate group-hover:text-orange-300 transition">
+                    {upload.filename}
+                </p>
+                <p className="text-[11px] text-gray-600 mt-0.5">
+                    {upload.sheet_name && <span className="mr-2">{upload.sheet_name}</span>}
+                    {(upload.row_count ?? 0).toLocaleString()} rows · {(upload.headers ?? []).length} cols
+                </p>
+            </div>
+            <span className="text-[11px] text-gray-600 shrink-0">{timeAgo(upload.uploaded_at)}</span>
+            <svg className="w-3.5 h-3.5 text-gray-700 group-hover:text-gray-400 transition shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
+            </svg>
+        </Link>
+    );
+}
 
-        <motion.button
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ delay: 0.2 }}
-          onClick={() => setShowModal(true)}
-          className="flex items-center gap-2 px-4 py-2 bg-gray-800 hover:bg-gray-700 border border-gray-700 rounded-lg text-gray-300 font-medium transition whitespace-nowrap"
+function UseCaseShortcut({ href, iconBg, iconColor, iconPath, title, subtitle, badge, badgeColor }) {
+    return (
+        <Link
+            href={href}
+            className="flex items-center gap-4 px-5 py-4 rounded-xl border border-gray-800 bg-gray-900 hover:border-gray-700 hover:bg-gray-900/80 transition group"
         >
-          <span className="text-orange-400 text-lg">💡</span> How to use
-        </motion.button>
-      </div>
-
-      {/* Tab Navigation */}
-      <div className='px-8 pt-6 flex gap-4 border-b border-gray-800 overflow-x-auto'>
-        {['overview', 'features', 'usecases', 'startguide'].map((tab) => (
-          <button
-            key={tab}
-            onClick={() => setActiveTab(tab)}
-            className={`px-4 py-2 rounded-lg font-medium transition ${activeTab === tab
-              ? 'bg-orange-500 text-white'
-              : 'text-gray-400 hover:text-white hover:bg-gray-800'
-              }`}
-          >
-            {tab === 'startguide' ? 'Start Guide' : tab.charAt(0).toUpperCase() + tab.slice(1)}
-          </button>
-        ))}
-      </div>
-
-      {/* Content Area */}
-      <div className='px-8 py-8'>
-        {/* Overview Tab */}
-        {activeTab === 'overview' && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            transition={{ duration: 0.3 }}
-            className='space-y-6'
-          >
-            <div className='bg-gray-800 border border-gray-700 rounded-lg p-6'>
-              <h2 className='text-xl font-bold text-white mb-3'>What is CellExtract?</h2>
-              <p className='text-gray-300 leading-relaxed'>
-                CellExtract is a data intelligence platform designed for businesses and teams who need to make sense of their data.
-                Whether you're working with Excel spreadsheets, PDF documents, Word files, or databases, CellExtract helps you extract,
-                analyze, and act on your data without complexity.
-              </p>
+            <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${iconBg}`}>
+                <svg className={`w-5 h-5 ${iconColor}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.6}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d={iconPath} />
+                </svg>
             </div>
-
-            <div className='grid grid-cols-1 md:grid-cols-2 gap-4'>
-              <div className='bg-gray-800 border border-gray-700 rounded-lg p-4'>
-                <h3 className='text-white font-bold mb-2'>🎯 Built for Teams</h3>
-                <p className='text-gray-400 text-sm'>
-                  From startups to enterprises, CellExtract scales with your needs
-                </p>
-              </div>
-              <div className='bg-gray-800 border border-gray-700 rounded-lg p-4'>
-                <h3 className='text-white font-bold mb-2'>⚡ Quick Setup</h3>
-                <p className='text-gray-400 text-sm'>
-                  Get started in minutes, not days. No coding required
-                </p>
-              </div>
-              <div className='bg-gray-800 border border-gray-700 rounded-lg p-4'>
-                <h3 className='text-white font-bold mb-2'>🔐 Secure & Private</h3>
-                <p className='text-gray-400 text-sm'>
-                  Your data stays yours. Enterprise-grade security
-                </p>
-              </div>
-              <div className='bg-gray-800 border border-gray-700 rounded-lg p-4'>
-                <h3 className='text-white font-bold mb-2'>📱 Multi-Platform</h3>
-                <p className='text-gray-400 text-sm'>
-                  Desktop app, web, and API access to your data
-                </p>
-              </div>
+            <div className="flex-1 min-w-0">
+                <div className="flex items-center gap-2 mb-0.5">
+                    <p className="text-sm font-bold text-white">{title}</p>
+                    <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full border ${badgeColor}`}>{badge}</span>
+                </div>
+                <p className="text-[11px] text-gray-500">{subtitle}</p>
             </div>
-          </motion.div>
-        )}
+            <svg className="w-3.5 h-3.5 text-gray-700 group-hover:text-gray-400 transition shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
+            </svg>
+        </Link>
+    );
+}
 
-        {/* Features Tab */}
-        {activeTab === 'features' && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            transition={{ duration: 0.3 }}
-          >
-            <h2 className='text-2xl font-bold text-white mb-6'>Core Features</h2>
-            <div className='grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4'>
-              {features.map((feature, idx) => (
-                <motion.div
-                  key={idx}
-                  initial={{ opacity: 0, y: 10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ delay: idx * 0.1 }}
-                  className='bg-gray-800 border border-gray-700 rounded-lg p-5 hover:border-orange-500 transition'
+// ── Authenticated home ────────────────────────────────────────────────────────
+
+function AuthenticatedHome({ user }) {
+    const [recentUploads, setRecentUploads] = useState([]);
+    const [loading, setLoading] = useState(true);
+
+    useEffect(() => {
+        (async () => {
+            try {
+                const res  = await authFetch('/api/uploads?page=1&page_size=6');
+                const json = await res.json();
+                setRecentUploads(json.data?.items ?? []);
+            } catch (_) {}
+            finally { setLoading(false); }
+        })();
+    }, []);
+
+    const greeting = () => {
+        const h = new Date().getHours();
+        if (h < 12) return 'Good morning';
+        if (h < 17) return 'Good afternoon';
+        return 'Good evening';
+    };
+
+    const firstName = user?.name?.split(' ')[0] ?? user?.email?.split('@')[0] ?? '';
+
+    return (
+        <div className="flex-1 overflow-y-auto bg-gray-950">
+
+            {/* Top bar */}
+            <div className="px-8 py-6 border-b border-gray-800 flex items-center justify-between gap-4">
+                <div>
+                    <h1 className="text-xl font-bold text-white">
+                        {greeting()}{firstName ? `, ${firstName}` : ''}.
+                    </h1>
+                    <p className="text-gray-500 text-sm mt-0.5">What would you like to do today?</p>
+                </div>
+                <Link
+                    href="/dashboard"
+                    className="flex items-center gap-2 bg-orange-600 hover:bg-orange-500 text-white text-sm font-semibold px-4 py-2 rounded-xl transition"
                 >
-                  <div className='text-3xl mb-3'>{feature.icon}</div>
-                  <h3 className='text-white font-bold mb-2'>{feature.title}</h3>
-                  <p className='text-gray-400 text-sm'>{feature.description}</p>
-                </motion.div>
-              ))}
+                    <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
+                    </svg>
+                    Upload a File
+                </Link>
             </div>
-          </motion.div>
-        )}
 
-        {/* Use Cases Tab */}
-        {activeTab === 'usecases' && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            transition={{ duration: 0.3 }}
-          >
-            <h2 className='text-2xl font-bold text-white mb-6'>Common Use Cases</h2>
-            <div className='space-y-3'>
-              {useCases.map((useCase, idx) => (
-                <motion.div
-                  key={idx}
-                  initial={{ opacity: 0, x: -10 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  transition={{ delay: idx * 0.1 }}
-                  className='bg-gray-800 border border-gray-700 rounded-lg p-4 flex items-center gap-3 hover:border-orange-500 transition cursor-pointer'
-                >
-                  <div className='w-2 h-2 bg-orange-500 rounded-full'></div>
-                  <span className='text-white'>{useCase}</span>
-                </motion.div>
-              ))}
-            </div>
-            <div className='mt-6 bg-blue-900/30 border border-blue-700 rounded-lg p-4'>
-              <p className='text-gray-300'>
-                <span className='font-bold text-blue-400'>Have a custom use case?</span>
-                {' '}Contact us to discuss your specific requirements
-              </p>
-            </div>
-          </motion.div>
-        )}
+            <div className="px-8 py-8 grid grid-cols-1 lg:grid-cols-5 gap-8 max-w-6xl">
 
-        {/* Start Guide Tab */}
-        {activeTab === 'startguide' && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            transition={{ duration: 0.3 }}
-          >
-            <h2 className='text-2xl font-bold text-white mb-6'>Getting Started</h2>
-            <div className='space-y-4'>
-              {[
-                {
-                  num: '1',
-                  title: 'Import Your Data',
-                  desc: 'Upload files or connect to your data sources (Excel, PDF, Word, Databases)'
-                },
-                {
-                  num: '2',
-                  title: 'Configure Analysis',
-                  desc: 'Set up what you want to analyze or extract from your data'
-                },
-                {
-                  num: '3',
-                  title: 'Run Processing',
-                  desc: 'Let our AI-powered engine process and analyze your data'
-                },
-                {
-                  num: '4',
-                  title: 'Export Results',
-                  desc: 'Get your insights in multiple formats (Excel, CSV, Report, Database)'
-                },
-                {
-                  num: '5',
-                  title: 'Integrate & Automate',
-                  desc: 'Set up automations, integrations, and recurring workflows'
-                }
-              ].map((step, idx) => (
-                <motion.div
-                  key={idx}
-                  initial={{ opacity: 0, y: 10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ delay: idx * 0.1 }}
-                  className='bg-gray-800 border border-gray-700 rounded-lg p-5 flex gap-4'
-                >
-                  <div className='flex-shrink-0'>
-                    <div className='flex items-center justify-center h-8 w-8 rounded-full bg-orange-500 text-white font-bold'>
-                      {step.num}
+                {/* Left — recent files (3/5 width) */}
+                <div className="lg:col-span-3 flex flex-col gap-4">
+                    <div className="flex items-center justify-between">
+                        <h2 className="text-sm font-bold text-gray-300 uppercase tracking-wide">Recent Files</h2>
+                        <Link href="/dashboard" className="text-xs text-orange-400 hover:text-orange-300 transition">
+                            View all →
+                        </Link>
                     </div>
-                  </div>
-                  <div>
-                    <h3 className='text-white font-bold mb-1'>{step.title}</h3>
-                    <p className='text-gray-400 text-sm'>{step.desc}</p>
-                  </div>
-                </motion.div>
-              ))}
+
+                    {loading ? (
+                        <div className="flex items-center gap-2 text-gray-600 text-sm py-6">
+                            <div className="w-4 h-4 border-2 border-orange-500 border-t-transparent rounded-full animate-spin" />
+                            Loading…
+                        </div>
+                    ) : recentUploads.length === 0 ? (
+                        <div className="flex flex-col items-center justify-center py-12 gap-4 border border-dashed border-gray-800 rounded-xl">
+                            <svg className="w-10 h-10 text-gray-700" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.4}>
+                                <path strokeLinecap="round" strokeLinejoin="round" d="M9 13h6m-3-3v6m5 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                            </svg>
+                            <div className="text-center">
+                                <p className="text-gray-500 text-sm font-semibold">No files yet</p>
+                                <p className="text-gray-700 text-xs mt-1">Upload an Excel or CSV file to get started</p>
+                            </div>
+                            <Link href="/dashboard" className="text-xs bg-orange-600 hover:bg-orange-500 text-white font-semibold px-4 py-2 rounded-lg transition">
+                                Upload File
+                            </Link>
+                        </div>
+                    ) : (
+                        <div className="flex flex-col gap-2">
+                            {recentUploads.map(u => <RecentFileRow key={u.id} upload={u} />)}
+                        </div>
+                    )}
+                </div>
+
+                {/* Right — use cases (2/5 width) */}
+                <div className="lg:col-span-2 flex flex-col gap-4">
+                    <h2 className="text-sm font-bold text-gray-300 uppercase tracking-wide">Use Cases</h2>
+
+                    <div className="flex flex-col gap-3">
+                        <UseCaseShortcut
+                            href="/dashboard"
+                            iconBg="bg-indigo-500/10"
+                            iconColor="text-indigo-400"
+                            iconPath="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"
+                            title="Data Validation"
+                            subtitle="Duplicate detection · Lookup · Export · Compare"
+                            badge="Active"
+                            badgeColor="bg-indigo-500/15 text-indigo-300 border-indigo-500/30"
+                        />
+                        <UseCaseShortcut
+                            href="/dashboard"
+                            iconBg="bg-orange-500/10"
+                            iconColor="text-orange-400"
+                            iconPath="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
+                            title="Generate Report"
+                            subtitle="Completeness · Type detection · Top values"
+                            badge="Active"
+                            badgeColor="bg-orange-500/15 text-orange-300 border-orange-500/30"
+                        />
+                    </div>
+
+                    {/* Quick stats */}
+                    {!loading && recentUploads.length > 0 && (
+                        <div className="mt-2 bg-gray-900 border border-gray-800 rounded-xl px-5 py-4 flex flex-col gap-3">
+                            <p className="text-xs font-bold text-gray-500 uppercase tracking-wide">Quick Stats</p>
+                            <div className="flex flex-col gap-2">
+                                <div className="flex items-center justify-between">
+                                    <span className="text-gray-500 text-xs">Files uploaded</span>
+                                    <span className="text-white text-sm font-bold">{recentUploads.length}+</span>
+                                </div>
+                                <div className="flex items-center justify-between">
+                                    <span className="text-gray-500 text-xs">Total rows (recent)</span>
+                                    <span className="text-white text-sm font-bold">
+                                        {recentUploads.reduce((s, u) => s + (u.row_count ?? 0), 0).toLocaleString()}
+                                    </span>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* Tips */}
+                    <div className="bg-gray-900 border border-dashed border-gray-800 rounded-xl px-5 py-4">
+                        <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-2">Tip</p>
+                        <p className="text-gray-500 text-xs leading-relaxed">
+                            Set <span className="text-gray-300">column types</span> in the file viewer before running validation — it ensures numbers and dates are compared correctly.
+                        </p>
+                    </div>
+                </div>
+
             </div>
+        </div>
+    );
+}
 
-            <div className='mt-8 flex gap-4'>
-              <Link href="/dashboard" className='bg-orange-500 hover:bg-orange-600 text-white font-bold py-2 px-6 rounded-lg transition inline-block'>
-                Start Now
-              </Link>
-              <button className='border border-orange-500 text-orange-500 hover:bg-orange-500 hover:text-white font-bold py-2 px-6 rounded-lg transition'>
-                Contact Support
-              </button>
+// ── Unauthenticated welcome screen ────────────────────────────────────────────
+
+function WelcomeScreen() {
+    return (
+        <div className="flex-1 flex flex-col items-center justify-center bg-gray-950 px-6">
+            <div className="flex flex-col items-center text-center max-w-md gap-6">
+                <img src="/cellextractlogo.svg" alt="CellExtract" className="h-16 w-auto" />
+
+                <div>
+                    <h1 className="text-2xl font-bold text-white mb-2">CellExtract</h1>
+                    <p className="text-gray-500 text-sm leading-relaxed">
+                        Upload Excel and CSV files, clean your data, detect duplicates, and generate column-level reports — all without writing a single formula.
+                    </p>
+                </div>
+
+                <div className="flex flex-col gap-3 w-full">
+                    <Link
+                        href="/auth/signin"
+                        className="w-full bg-orange-600 hover:bg-orange-500 text-white font-bold py-2.5 rounded-xl transition text-sm text-center"
+                    >
+                        Sign In
+                    </Link>
+                    <Link
+                        href="/auth/signup"
+                        className="w-full border border-gray-700 hover:border-gray-500 text-gray-300 hover:text-white font-semibold py-2.5 rounded-xl transition text-sm text-center"
+                    >
+                        Create Account
+                    </Link>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3 w-full text-left">
+                    {[
+                        { icon: '📁', label: 'Excel & CSV upload' },
+                        { icon: '✏️', label: 'Inline data editing' },
+                        { icon: '🧪', label: 'Duplicate detection' },
+                        { icon: '📊', label: 'Column statistics' },
+                    ].map(f => (
+                        <div key={f.label} className="flex items-center gap-2 bg-gray-900 border border-gray-800 rounded-lg px-3 py-2.5">
+                            <span className="text-base">{f.icon}</span>
+                            <span className="text-gray-400 text-xs font-medium">{f.label}</span>
+                        </div>
+                    ))}
+                </div>
             </div>
-          </motion.div>
-        )}
+        </div>
+    );
+}
 
-      </div>
+// ── Root ──────────────────────────────────────────────────────────────────────
 
-      {/* Navigation Walkthrough Modal */}
-      <AnimatePresence>
-        {showModal && <NavigationModal onClose={() => setShowModal(false)} />}
-      </AnimatePresence>
-    </div>
-  );
+export default function DesktopHome() {
+    const [authState, setAuthState] = useState('loading'); // 'loading' | 'auth' | 'guest'
+    const [user, setUser]           = useState(null);
+
+    useEffect(() => {
+        const token = localStorage.getItem('token');
+        const userData = localStorage.getItem('user');
+        if (token) {
+            setUser(userData ? JSON.parse(userData) : {});
+            setAuthState('auth');
+        } else {
+            setAuthState('guest');
+        }
+    }, []);
+
+    if (authState === 'loading') {
+        return (
+            <div className="flex-1 flex items-center justify-center bg-gray-950">
+                <div className="w-5 h-5 border-2 border-orange-500 border-t-transparent rounded-full animate-spin" />
+            </div>
+        );
+    }
+
+    if (authState === 'guest') return <WelcomeScreen />;
+    return <AuthenticatedHome user={user} />;
 }
